@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "jetbrains.toolbox",
+  "name": "JetBrains Toolbox",
+  "version": "1.0.0",
+  "author": "Bart",
+  "license": "MIT",
+  "description": "JetBrains Toolbox & IDE manager embedded into the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "JetBrains Toolbox",
+    "description": "Manage JetBrains IDEs, recent projects, and launch tools directly from Quickshell.",
+    "category": "Development",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 30
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 5,
+        "max": 600,
+        "step": 5,
+        "defaultValue": 30
+      }
+    ]
+  }
+}

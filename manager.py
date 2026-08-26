@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+import os
+import sys
+import json
+import tarfile
+import shutil
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+HOME = Path.home()
+APPS_DIR = HOME / ".local/share/JetBrains/apps"
+DOWNLOADS_CACHE = HOME / ".cache/jetbrains-downloads"
+BIN_DIR = HOME / ".local/bin"
+APPLICATIONS_DIR = HOME / ".local/share/applications"
+TOOLBOX_DIR = HOME / ".local/share/JetBrains/Toolbox"
+
+PRODUCTS = {
+    "RR": {
+        "id": "rustrover",
+        "code": "RR",
+        "name": "RustRover",
+        "cmd": "rustrover",
+        "glyph": "",
+        "desc": "Dedicated Rust IDE",
+        "bin_name": "rustrover.sh",
+        "desktop_name": "RustRover",
+        "categories": "Development;IDE;"
+    },
+    "WS": {
+        "id": "webstorm",
+        "code": "WS",
+        "name": "WebStorm",
+        "cmd": "webstorm",
+        "glyph": "",
+        "desc": "JavaScript & TypeScript IDE",
+        "bin_name": "webstorm.sh",
+        "desktop_name": "WebStorm",
+        "categories": "Development;IDE;WebDevelopment;"
+    },
+    "PCP": {
+        "id": "pycharm-p",
+        "code": "PCP",
+        "name": "PyCharm Professional",
+        "cmd": "pycharm",
+        "glyph": "",
+        "desc": "Python IDE for developers",
+        "bin_name": "pycharm.sh",
+        "desktop_name": "PyCharm Professional",
+        "categories": "Development;IDE;Python;"
+    },
+    "PCC": {
+        "id": "pycharm-c",
+        "code": "PCC",
+        "name": "PyCharm Community",
+        "cmd": "pycharm-ce",
+        "glyph": "",
+        "desc": "Free pure Python IDE",
+        "bin_name": "pycharm.sh",
+        "desktop_name": "PyCharm Community",
+        "categories": "Development;IDE;Python;"
+    },
+    "IIU": {
+        "id": "idea-u",
+        "code": "IIU",
+        "name": "IntelliJ IDEA Ultimate",
+        "cmd": "idea",
+        "glyph": "",
+        "desc": "Leading Java & Kotlin IDE",
+        "bin_name": "idea.sh",
+        "desktop_name": "IntelliJ IDEA Ultimate",
+        "categories": "Development;IDE;"
+    },
+    "IIC": {
+        "id": "idea-c",
+        "code": "IIC",
+        "name": "IntelliJ IDEA Community",
+        "cmd": "idea-ce",
+        "glyph": "",
+        "desc": "Free Java & Kotlin IDE",
+        "bin_name": "idea.sh",
+        "desktop_name": "IntelliJ IDEA Community",
+        "categories": "Development;IDE;"
+    },
+    "CL": {
+        "id": "clion",
+        "code": "CL",
+        "name": "CLion",
+        "cmd": "clion",
+        "glyph": "",
+        "desc": "C and C++ IDE",
+        "bin_name": "clion.sh",
+        "desktop_name": "CLion",
+        "categories": "Development;IDE;"
+    },
+    "GO": {
+        "id": "goland",
+        "code": "GO",
+        "name": "GoLand",
+        "cmd": "goland",
+        "glyph": "",
+        "desc": "Ergonomic Go IDE",
+        "bin_name": "goland.sh",
+        "desktop_name": "GoLand",
+        "categories": "Development;IDE;"
+    },
+    "RD": {
+        "id": "rider",
+        "code": "RD",
+        "name": "Rider",
+        "cmd": "rider",
+        "glyph": "",
+        "desc": "Fast .NET & Game Dev IDE",
+        "bin_name": "rider.sh",
+        "desktop_name": "JetBrains Rider",
+        "categories": "Development;IDE;"
+    },
+    "DG": {
+        "id": "datagrip",
+        "code": "DG",
+        "name": "DataGrip",
+        "cmd": "datagrip",
+        "glyph": "󰆼",
+        "desc": "Database & SQL IDE",
+        "bin_name": "datagrip.sh",
+        "desktop_name": "DataGrip",
+        "categories": "Development;IDE;Database;"
+    },
+    "PS": {
+        "id": "phpstorm",
+        "code": "PS",
+        "name": "PhpStorm",
+        "cmd": "phpstorm",
+        "glyph": "",
+        "desc": "PHP & Web IDE",
+        "bin_name": "phpstorm.sh",
+        "desktop_name": "PhpStorm",
+        "categories": "Development;IDE;PHP;"
+    },
+    "RM": {
+        "id": "rubymine",
+        "code": "RM",
+        "name": "RubyMine",
+        "cmd": "rubymine",
+        "glyph": "",
+        "desc": "Ruby & Rails IDE",
+        "bin_name": "rubymine.sh",
+        "desktop_name": "RubyMine",
+        "categories": "Development;IDE;Ruby;"
+    }
+}
+
+def fetch_remote_releases():
+    codes_str = ",".join(PRODUCTS.keys())
+    url = f"https://data.services.jetbrains.com/products/releases?code={codes_str}&type=release&latest=true"
+    releases = {}
+    try:
+        res = subprocess.run(["curl", "-4", "-s", "--max-time", "5", url], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if res.returncode == 0 and res.stdout:
+            data = json.loads(res.stdout)
+            for code, rel_list in data.items():
+                if rel_list and len(rel_list) > 0:
+                    rel = rel_list[0]
+                    linux_dl = rel.get("downloads", {}).get("linux", {})
+                    releases[code] = {
+                        "version": rel.get("version", ""),
+                        "build": rel.get("build", ""),
+                        "download_url": linux_dl.get("link", ""),
+                        "checksum_url": linux_dl.get("checksumLink", ""),
+                        "size": linux_dl.get("size", 0)
+                    }
+    except Exception:
+        pass
+    return releases
+
+def detect_installed():
+    installed = []
+    
+    # 1. Check standalone apps directory ~/.local/share/JetBrains/apps/
+    if APPS_DIR.exists():
+        for d in APPS_DIR.iterdir():
+            if d.is_dir() and not d.is_symlink():
+                bin_dir = d / "bin"
+                if bin_dir.exists():
+                    for code, p in PRODUCTS.items():
+                        sh_file = bin_dir / p["bin_name"]
+                        if sh_file.exists():
+                            ver = ""
+                            build = ""
+                            pinfo = d / "product-info.json"
+                            if pinfo.exists():
+                                try:
+                                    with open(pinfo) as pf:
+                                        pdata = json.load(pf)
+                                        ver = pdata.get("version", "")
+                                        build = pdata.get("buildNumber", "")
+                                except Exception:
+                                    pass
+                            
+                            icon_path = ""
+                            for ico in bin_dir.glob("*.svg"):
+                                icon_path = str(ico)
+                                break
+                            if not icon_path:
+                                for ico in bin_dir.glob("*.png"):
+                                    icon_path = str(ico)
+                                    break
+                                    
+                            cmd_path = BIN_DIR / p["cmd"]
+                            installed.append({
+                                "code": code,
+                                "id": p["id"],
+                                "name": p["name"],
+                                "version": ver or d.name.split("-")[-1],
+                                "build": build,
+                                "glyph": p["glyph"],
+                                "desc": p["desc"],
+                                "installLocation": str(d),
+                                "launchCommand": str(cmd_path) if cmd_path.exists() else str(sh_file),
+                                "iconPath": icon_path,
+                                "isStandalone": True
+                            })
+                            break
+
+    # 2. Check Toolbox state.json if present
+    toolbox_state = TOOLBOX_DIR / "state.json"
+    if toolbox_state.exists():
+        try:
+            with open(toolbox_state) as tf:
+                tdata = json.load(tf)
+                for t in tdata.get("tools", []):
+                    tid = str(t.get("toolId", t.get("id", ""))).lower()
+                    if not any(it["id"] == tid for it in installed):
+                        dname = t.get("displayName", t.get("name", tid))
+                        matched_p = None
+                        for code, p in PRODUCTS.items():
+                            if p["id"] == tid or p["cmd"] == tid or p["name"].lower() == dname.lower():
+                                matched_p = p
+                                break
+                        glyph = matched_p["glyph"] if matched_p else ""
+                        code_val = matched_p["code"] if matched_p else tid.upper()
+                        installed.append({
+                            "code": code_val,
+                            "id": tid,
+                            "name": dname,
+                            "version": t.get("displayVersion", ""),
+                            "build": t.get("buildNumber", ""),
+                            "glyph": glyph,
+                            "desc": matched_p["desc"] if matched_p else "JetBrains IDE",
+                            "installLocation": t.get("installLocation", ""),
+                            "launchCommand": t.get("launchCommand", t.get("installLocation", "")),
+                            "iconPath": t.get("iconPath", ""),
+                            "isStandalone": False
+                        })
+        except Exception:
+            pass
+
+    # 3. Check ~/.local/bin/ wrappers
+    for code, p in PRODUCTS.items():
+        cmd_file = BIN_DIR / p["cmd"]
+        if cmd_file.exists() and not any(it["id"] == p["id"] for it in installed):
+            installed.append({
+                "code": code,
+                "id": p["id"],
+                "name": p["name"],
+                "version": "",
+                "build": "",
+                "glyph": p["glyph"],
+                "desc": p["desc"],
+                "installLocation": str(cmd_file),
+                "launchCommand": str(cmd_file),
+                "iconPath": "",
+                "isStandalone": True
+            })
+
+    return installed
+
+def detect_recent_projects():
+    recent = []
+    seen = set()
+    config_dir = HOME / ".config/JetBrains"
+    if config_dir.exists():
+        for r_xml in config_dir.glob("*/options/recentProjects.xml"):
+            try:
+                tree = ET.parse(r_xml)
+                root = tree.getroot()
+                ide_name = r_xml.parent.parent.name
+                for entry in root.findall(".//map/entry"):
+                    key = entry.get("key", "")
+                    if key and key not in seen:
+                        resolved = key.replace("$USER_HOME$", str(HOME))
+                        if os.path.exists(resolved):
+                            seen.add(key)
+                            recent.append({
+                                "name": os.path.basename(resolved.rstrip("/")),
+                                "path": resolved,
+                                "ide": ide_name,
+                                "glyph": ""
+                            })
+            except Exception:
+                pass
+
+    if len(recent) < 6:
+        dev_folders = ["Projects", "Development", "dev", "code", "workspace", "Repositories", "src"]
+        for df in dev_folders:
+            df_path = HOME / df
+            if df_path.exists() and df_path.is_dir():
+                for sub in df_path.iterdir():
+                    if sub.is_dir() and not sub.name.startswith("."):
+                        if (sub / ".git").exists() or (sub / ".idea").exists() or (sub / "package.json").exists() or (sub / "Cargo.toml").exists() or (sub / "go.mod").exists():
+                            if str(sub) not in seen:
+                                seen.add(str(sub))
+                                recent.append({
+                                    "name": sub.name,
+                                    "path": str(sub),
+                                    "ide": "Project",
+                                    "glyph": ""
+                                })
+    return recent[:8]
+
+def get_status():
+    installed_list = detect_installed()
+    remote_releases = fetch_remote_releases()
+    recent = detect_recent_projects()
+    
+    catalog = []
+    for code, p in PRODUCTS.items():
+        rel = remote_releases.get(code, {})
+        remote_ver = rel.get("version", "")
+        inst_item = next((it for it in installed_list if it["code"] == code or it["id"] == p["id"]), None)
+        
+        has_update = False
+        inst_ver = inst_item["version"] if inst_item else ""
+        if inst_item and remote_ver and inst_ver and remote_ver != inst_ver:
+            has_update = True
+            
+        catalog.append({
+            "code": code,
+            "id": p["id"],
+            "name": p["name"],
+            "cmd": p["cmd"],
+            "glyph": p["glyph"],
+            "desc": p["desc"],
+            "installed": inst_item is not None,
+            "installedVersion": inst_ver,
+            "installedLocation": inst_item["installLocation"] if inst_item else "",
+            "latestVersion": remote_ver,
+            "hasUpdate": has_update,
+            "downloadUrl": rel.get("download_url", "")
+        })
+        
+    return {
+        "ok": True,
+        "installedTools": installed_list,
+        "catalog": catalog,
+        "recentProjects": recent,
+        "statusText": f"{len(installed_list)} IDEs installed" if installed_list else "No IDEs installed"
+    }
+
+def install_product(code):
+    code = code.upper()
+    p = PRODUCTS.get(code)
+    if not p:
+        print(json.dumps({"ok": False, "error": f"Unknown product code: {code}"}))
+        return
+
+    print(json.dumps({"type": "progress", "percent": 5, "message": f"Fetching download info for {p['name']}..."}), flush=True)
+    releases = fetch_remote_releases()
+    rel = releases.get(code)
+    if not rel or not rel.get("download_url"):
+        print(json.dumps({"ok": False, "error": f"No download available for {p['name']}"}), flush=True)
+        return
+
+    url = rel["download_url"]
+    version = rel.get("version", "latest")
+    DOWNLOADS_CACHE.mkdir(parents=True, exist_ok=True)
+    APPS_DIR.mkdir(parents=True, exist_ok=True)
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+    APPLICATIONS_DIR.mkdir(parents=True, exist_ok=True)
+
+    filename = url.split("/")[-1]
+    archive_path = DOWNLOADS_CACHE / filename
+
+    print(json.dumps({"type": "progress", "percent": 20, "message": f"Downloading {p['name']} {version}..."}), flush=True)
+    
+    try:
+        subprocess.run(["curl", "-4", "-L", "-o", str(archive_path), url, "--silent", "--show-error"], check=True)
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": f"Download failed: {e}"}), flush=True)
+        return
+
+    print(json.dumps({"type": "progress", "percent": 75, "message": f"Extracting {p['name']}..."}), flush=True)
+
+    target_dir = APPS_DIR / f"{p['id']}-{version}"
+    if target_dir.exists():
+        shutil.rmtree(target_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        subprocess.run(["tar", "-xzf", str(archive_path), "-C", str(target_dir), "--strip-components=1"], check=True)
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": f"Extraction failed: {e}"}), flush=True)
+        return
+
+    # Clean previous versions of this product
+    for old_d in APPS_DIR.glob(f"{p['id']}-*"):
+        if old_d != target_dir and old_d.is_dir():
+            shutil.rmtree(old_d)
+
+    # Symlink binary into ~/.local/bin/
+    bin_target = target_dir / "bin" / p["bin_name"]
+    if bin_target.exists():
+        bin_target.chmod(0o755)
+        cmd_symlink = BIN_DIR / p["cmd"]
+        if cmd_symlink.exists() or cmd_symlink.is_symlink():
+            cmd_symlink.unlink()
+        cmd_symlink.symlink_to(bin_target)
+
+    # Find icon for .desktop file
+    icon_path = ""
+    for ico in (target_dir / "bin").glob("*.svg"):
+        icon_path = str(ico)
+        break
+    if not icon_path:
+        for ico in (target_dir / "bin").glob("*.png"):
+            icon_path = str(ico)
+            break
+
+    # Create .desktop file
+    desktop_file = APPLICATIONS_DIR / f"jetbrains-{p['id']}.desktop"
+    desktop_content = f"""[Desktop Entry]
+Version=1.0
+Type=Application
+Name={p['desktop_name']}
+Icon={icon_path or 'jetbrains-toolbox'}
+Exec={BIN_DIR / p['cmd']} %f
+Comment={p['desc']}
+Categories={p['categories']}
+Terminal=false
+StartupWMClass=jetbrains-{p['id']}
+"""
+    with open(desktop_file, "w") as df:
+        df.write(desktop_content)
+    desktop_file.chmod(0o755)
+
+    print(json.dumps({"type": "progress", "percent": 100, "message": f"{p['name']} installed successfully!"}), flush=True)
+    print(json.dumps({"ok": True, "action": "install", "product": p["name"], "version": version}), flush=True)
+
+def uninstall_product(code):
+    code = code.upper()
+    p = PRODUCTS.get(code)
+    if not p:
+        print(json.dumps({"ok": False, "error": f"Unknown product code: {code}"}))
+        return
+
+    # Remove dirs in APPS_DIR
+    if APPS_DIR.exists():
+        for d in APPS_DIR.glob(f"{p['id']}*"):
+            if d.is_symlink():
+                d.unlink()
+            elif d.is_dir():
+                shutil.rmtree(d)
+
+    # Remove cmd
+    cmd_file = BIN_DIR / p["cmd"]
+    if cmd_file.exists() or cmd_file.is_symlink():
+        cmd_file.unlink()
+
+    # Remove desktop file
+    desktop_file = APPLICATIONS_DIR / f"jetbrains-{p['id']}.desktop"
+    if desktop_file.exists():
+        desktop_file.unlink()
+
+    print(json.dumps({"ok": True, "action": "uninstall", "product": p["name"]}), flush=True)
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        cmd = sys.argv[1]
+        if cmd == "install" and len(sys.argv) > 2:
+            install_product(sys.argv[2])
+        elif cmd == "uninstall" and len(sys.argv) > 2:
+            uninstall_product(sys.argv[2])
+        elif cmd == "status":
+            print(json.dumps(get_status()))
+        else:
+            print(json.dumps(get_status()))
+    else:
+        print(json.dumps(get_status()))
