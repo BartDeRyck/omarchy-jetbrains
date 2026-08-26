@@ -4,7 +4,7 @@ A standalone, native Quickshell bar widget and manager panel for JetBrains IDEs 
 
 **100% self-standing — does NOT require the JetBrains Toolbox app.**
 
-![Preview](assets/jetbrains.svg)
+![Preview](preview.png)
 
 ## Features
 
