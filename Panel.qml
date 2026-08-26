@@ -350,12 +350,33 @@ Panel {
                   anchors.rightMargin: Style.space(10)
                   spacing: Style.space(10)
 
-                  Text {
-                    text: toolRow.modelData.glyph || Model.toolGlyph(toolRow.modelData.id)
-                    color: Color.accent
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.title
+                  Item {
+                    id: toolIconBox
+                    width: Style.font.display
+                    height: Style.font.display
                     Layout.alignment: Qt.AlignVCenter
+
+                    Image {
+                      id: toolImg
+                      anchors.fill: parent
+                      source: Model.toolIcon(toolRow.modelData.id, toolRow.modelData.code, toolRow.modelData.iconPath)
+                      sourceSize.width: Style.font.display * 2
+                      sourceSize.height: Style.font.display * 2
+                      fillMode: Image.PreserveAspectFit
+                      smooth: true
+                      mipmap: true
+                      asynchronous: true
+                      visible: status === Image.Ready
+                    }
+
+                    Text {
+                      anchors.centerIn: parent
+                      visible: toolImg.status !== Image.Ready
+                      text: toolRow.modelData.glyph || Model.toolGlyph(toolRow.modelData.id)
+                      color: Color.accent
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.title
+                    }
                   }
 
                   ColumnLayout {
@@ -463,12 +484,33 @@ Panel {
                   anchors.rightMargin: Style.space(10)
                   spacing: Style.space(10)
 
-                  Text {
-                    text: ""
-                    color: Color.accent
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.heading
+                  Item {
+                    id: projIconBox
+                    width: Style.font.heading
+                    height: Style.font.heading
                     Layout.alignment: Qt.AlignVCenter
+
+                    Image {
+                      id: projImg
+                      anchors.fill: parent
+                      source: Model.projectIcon(projRow.modelData)
+                      sourceSize.width: Style.font.heading * 2
+                      sourceSize.height: Style.font.heading * 2
+                      fillMode: Image.PreserveAspectFit
+                      smooth: true
+                      mipmap: true
+                      asynchronous: true
+                      visible: status === Image.Ready && source != ""
+                    }
+
+                    Text {
+                      anchors.centerIn: parent
+                      visible: !projImg.visible
+                      text: projRow.modelData.glyph || ""
+                      color: Color.accent
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.heading
+                    }
                   }
 
                   ColumnLayout {
@@ -564,12 +606,33 @@ Panel {
                   anchors.rightMargin: Style.space(10)
                   spacing: Style.space(10)
 
-                  Text {
-                    text: catRow.modelData.glyph || ""
-                    color: catRow.modelData.installed ? Color.accent : root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.title
+                  Item {
+                    id: catIconBox
+                    width: Style.font.display
+                    height: Style.font.display
                     Layout.alignment: Qt.AlignVCenter
+
+                    Image {
+                      id: catImg
+                      anchors.fill: parent
+                      source: Model.toolIcon(catRow.modelData.id, catRow.modelData.code, catRow.modelData.iconPath)
+                      sourceSize.width: Style.font.display * 2
+                      sourceSize.height: Style.font.display * 2
+                      fillMode: Image.PreserveAspectFit
+                      smooth: true
+                      mipmap: true
+                      asynchronous: true
+                      visible: status === Image.Ready
+                    }
+
+                    Text {
+                      anchors.centerIn: parent
+                      visible: catImg.status !== Image.Ready
+                      text: catRow.modelData.glyph || Model.toolGlyph(catRow.modelData.id)
+                      color: catRow.modelData.installed ? Color.accent : root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.title
+                    }
                   }
 
                   ColumnLayout {
