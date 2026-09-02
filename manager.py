@@ -565,21 +565,23 @@ def install_product(code):
     url = rel["download_url"]
     version = rel.get("version", "latest")
     checksum_url = rel.get("checksum_url")
+    
+    if not checksum_url:
+        print(json.dumps({"ok": False, "error": f"No checksum available for {p['name']}, aborting installation."}), flush=True)
+        return
+
     DOWNLOADS_CACHE.mkdir(parents=True, exist_ok=True)
     APPS_DIR.mkdir(parents=True, exist_ok=True)
     BIN_DIR.mkdir(parents=True, exist_ok=True)
     APPLICATIONS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Download to a private temporary path
-    fd, tmp_archive = tempfile.mkstemp(dir=str(DOWNLOADS_CACHE), suffix=".tar.gz")
-    os.close(fd)
-    archive_path = Path(tmp_archive)
-
     try:
-        print(json.dumps({"type": "progress", "percent": 20, "message": f"Downloading {p['name']} {version}..."}), flush=True)
-        subprocess.run(["curl", "-4", "-L", "-o", str(archive_path), url, "--silent", "--show-error"], check=True)
+        with tempfile.TemporaryDirectory(dir=str(DOWNLOADS_CACHE)) as dl_tmpdir:
+            archive_path = Path(dl_tmpdir) / "archive.tar.gz"
 
-        if checksum_url:
+            print(json.dumps({"type": "progress", "percent": 20, "message": f"Downloading {p['name']} {version}..."}), flush=True)
+            subprocess.run(["curl", "-4", "-L", "-o", str(archive_path), url, "--silent", "--show-error"], check=True)
+
             print(json.dumps({"type": "progress", "percent": 40, "message": "Downloading checksum..."}), flush=True)
             res = subprocess.run(["curl", "-4", "-s", "-L", checksum_url], capture_output=True, text=True, check=True)
             expected_hash = res.stdout.split()[0].strip()
@@ -595,36 +597,32 @@ def install_product(code):
                 print(json.dumps({"ok": False, "error": f"Checksum verification failed. Expected {expected_hash}, got {actual_hash}"}), flush=True)
                 return
 
-        print(json.dumps({"type": "progress", "percent": 75, "message": f"Extracting {p['name']}..."}), flush=True)
+            print(json.dumps({"type": "progress", "percent": 75, "message": f"Extracting {p['name']}..."}), flush=True)
 
-        target_dir = APPS_DIR / f"{p['id']}-{version}"
-        extract_tmpdir = tempfile.mkdtemp(dir=str(APPS_DIR))
-        
-        try:
-            with tarfile.open(archive_path, "r:gz") as tar:
-                def safe_members():
-                    for m in tar.getmembers():
-                        if m.name.startswith("/") or ".." in m.name.split("/"):
-                            raise Exception(f"Unsafe path traversal detected: {m.name}")
-                        parts = m.name.split("/", 1)
-                        if len(parts) == 2 and parts[1]:
-                            m.name = parts[1]
-                            yield m
-                tar.extractall(path=extract_tmpdir, members=safe_members(), filter='data')
+            target_dir = APPS_DIR / f"{p['id']}-{version}"
             
-            if target_dir.exists():
-                shutil.rmtree(target_dir)
-            os.replace(extract_tmpdir, target_dir)
-        except Exception as e:
-            shutil.rmtree(extract_tmpdir, ignore_errors=True)
-            print(json.dumps({"ok": False, "error": f"Extraction failed: {e}"}), flush=True)
-            return
+            with tempfile.TemporaryDirectory(dir=str(APPS_DIR)) as ext_tmpdir:
+                ext_subdir = Path(ext_tmpdir) / "extracted"
+                ext_subdir.mkdir()
+                
+                with tarfile.open(archive_path, "r:gz") as tar:
+                    def safe_members():
+                        for m in tar.getmembers():
+                            if m.name.startswith("/") or ".." in m.name.split("/"):
+                                raise Exception(f"Unsafe path traversal detected: {m.name}")
+                            parts = m.name.split("/", 1)
+                            if len(parts) == 2 and parts[1]:
+                                m.name = parts[1]
+                                yield m
+                    tar.extractall(path=str(ext_subdir), members=safe_members(), filter='data')
+                
+                if target_dir.exists():
+                    shutil.rmtree(target_dir)
+                os.replace(str(ext_subdir), target_dir)
 
     except Exception as e:
         print(json.dumps({"ok": False, "error": f"Process failed: {e}"}), flush=True)
         return
-    finally:
-        archive_path.unlink(missing_ok=True)
 
     # Clean previous versions of this product
     for old_d in APPS_DIR.glob(f"{p['id']}-*"):
