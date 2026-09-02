@@ -607,7 +607,7 @@ def install_product(code):
                 
                 with tarfile.open(archive_path, "r:gz") as tar:
                     def safe_members():
-                        for m in tar.getmembers():
+                        for m in tar:
                             if m.name.startswith("/") or ".." in m.name.split("/"):
                                 raise Exception(f"Unsafe path traversal detected: {m.name}")
                             parts = m.name.split("/", 1)
