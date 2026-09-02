@@ -4,6 +4,8 @@ import sys
 import json
 import tarfile
 import shutil
+import hashlib
+import tempfile
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -562,34 +564,67 @@ def install_product(code):
 
     url = rel["download_url"]
     version = rel.get("version", "latest")
+    checksum_url = rel.get("checksum_url")
     DOWNLOADS_CACHE.mkdir(parents=True, exist_ok=True)
     APPS_DIR.mkdir(parents=True, exist_ok=True)
     BIN_DIR.mkdir(parents=True, exist_ok=True)
     APPLICATIONS_DIR.mkdir(parents=True, exist_ok=True)
 
-    filename = url.split("/")[-1]
-    archive_path = DOWNLOADS_CACHE / filename
-
-    print(json.dumps({"type": "progress", "percent": 20, "message": f"Downloading {p['name']} {version}..."}), flush=True)
+    # Download to a private temporary path
+    fd, tmp_archive = tempfile.mkstemp(dir=str(DOWNLOADS_CACHE), suffix=".tar.gz")
+    os.close(fd)
+    archive_path = Path(tmp_archive)
 
     try:
+        print(json.dumps({"type": "progress", "percent": 20, "message": f"Downloading {p['name']} {version}..."}), flush=True)
         subprocess.run(["curl", "-4", "-L", "-o", str(archive_path), url, "--silent", "--show-error"], check=True)
+
+        if checksum_url:
+            print(json.dumps({"type": "progress", "percent": 40, "message": "Downloading checksum..."}), flush=True)
+            res = subprocess.run(["curl", "-4", "-s", "-L", checksum_url], capture_output=True, text=True, check=True)
+            expected_hash = res.stdout.split()[0].strip()
+
+            print(json.dumps({"type": "progress", "percent": 50, "message": "Verifying checksum..."}), flush=True)
+            sha256_hash = hashlib.sha256()
+            with open(archive_path, "rb") as f:
+                for byte_block in iter(lambda: f.read(4096), b""):
+                    sha256_hash.update(byte_block)
+            actual_hash = sha256_hash.hexdigest()
+
+            if actual_hash != expected_hash:
+                print(json.dumps({"ok": False, "error": f"Checksum verification failed. Expected {expected_hash}, got {actual_hash}"}), flush=True)
+                return
+
+        print(json.dumps({"type": "progress", "percent": 75, "message": f"Extracting {p['name']}..."}), flush=True)
+
+        target_dir = APPS_DIR / f"{p['id']}-{version}"
+        extract_tmpdir = tempfile.mkdtemp(dir=str(APPS_DIR))
+        
+        try:
+            with tarfile.open(archive_path, "r:gz") as tar:
+                def safe_members():
+                    for m in tar.getmembers():
+                        if m.name.startswith("/") or ".." in m.name.split("/"):
+                            raise Exception(f"Unsafe path traversal detected: {m.name}")
+                        parts = m.name.split("/", 1)
+                        if len(parts) == 2 and parts[1]:
+                            m.name = parts[1]
+                            yield m
+                tar.extractall(path=extract_tmpdir, members=safe_members(), filter='data')
+            
+            if target_dir.exists():
+                shutil.rmtree(target_dir)
+            os.replace(extract_tmpdir, target_dir)
+        except Exception as e:
+            shutil.rmtree(extract_tmpdir, ignore_errors=True)
+            print(json.dumps({"ok": False, "error": f"Extraction failed: {e}"}), flush=True)
+            return
+
     except Exception as e:
-        print(json.dumps({"ok": False, "error": f"Download failed: {e}"}), flush=True)
+        print(json.dumps({"ok": False, "error": f"Process failed: {e}"}), flush=True)
         return
-
-    print(json.dumps({"type": "progress", "percent": 75, "message": f"Extracting {p['name']}..."}), flush=True)
-
-    target_dir = APPS_DIR / f"{p['id']}-{version}"
-    if target_dir.exists():
-        shutil.rmtree(target_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-
-    try:
-        subprocess.run(["tar", "-xzf", str(archive_path), "-C", str(target_dir), "--strip-components=1"], check=True)
-    except Exception as e:
-        print(json.dumps({"ok": False, "error": f"Extraction failed: {e}"}), flush=True)
-        return
+    finally:
+        archive_path.unlink(missing_ok=True)
 
     # Clean previous versions of this product
     for old_d in APPS_DIR.glob(f"{p['id']}-*"):
