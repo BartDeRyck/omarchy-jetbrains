@@ -57,7 +57,6 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     tooltipText: "JetBrains IDEs"
-    active: root.opened
 
     iconComponent: Component {
       Item {
