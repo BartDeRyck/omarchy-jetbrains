@@ -2,6 +2,7 @@
 import os
 import sys
 import json
+import platform
 import tarfile
 import shutil
 import hashlib
@@ -18,6 +19,8 @@ APPLICATIONS_DIR = HOME / ".local/share/applications"
 TOOLBOX_DIR = HOME / ".local/share/JetBrains/Toolbox"
 PLUGIN_DIR = Path(__file__).resolve().parent
 ICONS_DIR = PLUGIN_DIR / "assets/icons"
+# Key of the JetBrains releases API matching this machine's architecture
+LINUX_DOWNLOAD_KEY = "linuxARM64" if platform.machine() in ("aarch64", "arm64") else "linux"
 
 PRODUCTS = {
     "RR": {
@@ -345,7 +348,7 @@ def fetch_remote_releases():
             for code, rel_list in data.items():
                 if rel_list and len(rel_list) > 0:
                     rel = rel_list[0]
-                    linux_dl = rel.get("downloads", {}).get("linux", {})
+                    linux_dl = rel.get("downloads", {}).get(LINUX_DOWNLOAD_KEY, {})
                     releases[code] = {
                         "version": rel.get("version", ""),
                         "build": rel.get("build", ""),
